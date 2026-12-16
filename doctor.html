@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Doctor Console — OPD SUTRA{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <div>
+    <h3 class="fw-bold mb-0">Doctor Console</h3>
+    <div class="text-muted small">{{ snapshot.doctor.full_name }} · {{ snapshot.doctor.specialty }}</div>
+  </div>
+  <div class="fs-5 fw-bold tabular-nums">Consultation Timer: <span id="docTimer">00:00</span></div>
+</div>
+
+<div class="opd-card mb-4">
+  <div class="row align-items-center g-3">
+    <div class="col-md-7">
+      <div class="small text-muted text-uppercase fw-semibold">Current Patient in Cabin</div>
+      <div class="fs-2 fw-bold text-dark mt-1" id="docCurrentPatient">
+        {% if snapshot.now_serving %}
+          #{{ snapshot.now_serving.token_number }} — {{ snapshot.now_serving.patient_name }}
+        {% else %}
+          No patient currently in cabin
+        {% endif %}
+      </div>
+      <div class="small text-muted" id="docCurrentMeta">
+        {% if snapshot.now_serving %}
+          {{ snapshot.now_serving.source }} · Language: {{ snapshot.now_serving.preferred_language }}
+        {% else %}
+          {{ snapshot.counts.waiting }} waiting in queue
+        {% endif %}
+      </div>
+    </div>
+    <div class="col-md-5 d-flex flex-wrap gap-2 justify-content-md-end">
+      <button class="btn btn-outline-dark" onclick="completeCurrent()">Complete Consultation</button>
+      <button class="btn btn-teal" onclick="callNextPatient()">Call Next Patient</button>
+    </div>
+  </div>
+</div>
+
+<div class="opd-card mb-4">
+  <h5 class="fw-bold mb-3">Doctor Availability Status</h5>
+  <div class="d-flex flex-wrap gap-2">
+    <button class="btn {{ 'btn-teal' if snapshot.doctor.availability_status == 'in_opd' else 'btn-outline-secondary' }}" onclick="setDoctorStatus('in_opd')">In OPD</button>
+    <button class="btn {{ 'btn-warning' if snapshot.doctor.availability_status == 'emergency' else 'btn-outline-secondary' }}" onclick="setDoctorStatus('emergency')">Emergency Duty</button>
+    <button class="btn {{ 'btn-danger' if snapshot.doctor.availability_status == 'on_leave' else 'btn-outline-secondary' }}" onclick="setDoctorStatus('on_leave')">On Leave (Stop Bookings)</button>
+  </div>
+</div>
+
+<div class="row g-4">
+  <div class="col-md-6">
+    <div class="opd-card h-100">
+      <h5 class="fw-bold mb-3">Upcoming Waiting Patients</h5>
+      <div id="upcomingList"></div>
+    </div>
+  </div>
+  <div class="col-md-6">
+    <div class="opd-card h-100">
+      <h5 class="fw-bold mb-3">Today's Completed Consultations</h5>
+      <div id="completedList"></div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  let servingStartedAt = {{ snapshot.serving_started_at | tojson }};
+
+  function tickDoctorTimer() {
+    const el = document.getElementById("docTimer");
+    if (!servingStartedAt) { el.textContent = "00:00"; return; }
+    const sec = Math.max(0, Math.floor((Date.now() - Date.parse(servingStartedAt)) / 1000));
+    el.textContent = `${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+  }
+  setInterval(tickDoctorTimer, 1000);
+
+  async function refreshDoctor() {
+    const res = await fetch("/api/doctor/queue");
+    const data = await res.json();
+    if (!data.ok) return;
+
+    servingStartedAt = data.serving_started_at;
+    const cur = data.now_serving;
+    document.getElementById("docCurrentPatient").textContent = cur ? `#${cur.token_number} — ${cur.patient_name}` : "No patient currently in cabin";
+    document.getElementById("docCurrentMeta").textContent = cur ? `${cur.source} · Language: ${cur.preferred_language}` : `${data.counts.waiting} waiting in queue`;
+
+    const tokens = data.tokens || [];
+    const waiting = tokens.filter((t) => t.status === "waiting");
+    const completed = tokens.filter((t) => t.status === "completed");
+
+    document.getElementById("upcomingList").innerHTML = waiting.length
+      ? waiting.slice(0, 6).map((t) => `<div class="py-2 border-bottom d-flex justify-content-between"><strong>#${t.token_number} — ${t.patient_name}</strong><span class="small text-muted">${t.source} · ~${t.estimated_wait_minutes}m</span></div>`).join("")
+      : `<p class="text-muted small mb-0">No waiting patients.</p>`;
+
+    document.getElementById("completedList").innerHTML = completed.length
+      ? completed.slice(-6).reverse().map((t) => `<div class="py-2 border-bottom d-flex justify-content-between"><strong>#${t.token_number} — ${t.patient_name}</strong><span class="small text-muted tabular-nums">${t.duration_minutes || "-"} min</span></div>`).join("")
+      : `<p class="text-muted small mb-0">No consultations completed yet today.</p>`;
+  }
+
+  async function callNextPatient() {
+    const res = await fetch("/api/doctor/next", { method: "POST" });
+    const data = await res.json();
+    if (data.ok) {
+      showAppToast(data.serving ? `Now serving Token #${data.serving.token_number}` : "Consultation completed. Queue clear.");
+      refreshDoctor();
+    }
+  }
+
+  async function completeCurrent() {
+    const res = await fetch("/api/doctor/complete", { method: "POST" });
+    const data = await res.json();
+    if (data.ok) {
+      showAppToast(`Completed Token #${data.completed_token.token_number}`);
+      refreshDoctor();
+    } else showAppToast(data.error, true);
+  }
+
+  async function setDoctorStatus(status) {
+    const res = await fetch("/api/doctor/status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    });
+    if ((await res.json()).ok) location.reload();
+  }
+
+  document.addEventListener("DOMContentLoaded", refreshDoctor);
+  subscribeQueueUpdates(() => refreshDoctor());
+</script>
+{% endblock %}

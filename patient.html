@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+{% block title %}Patient Portal — {{ snapshot.clinic.name }}{% endblock %}
+
+{% block content %}
+<div class="p-3 rounded mb-4 status-banner-{{ snapshot.doctor.availability_status }} no-print">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div>
+      <strong>{{ snapshot.clinic.name }}</strong> · {{ snapshot.doctor.full_name }} ({{ snapshot.doctor.specialty }})
+      <div class="small">OPD Timings: {{ snapshot.clinic.opd_timings }}</div>
+    </div>
+    <div class="fw-semibold" id="patientDocStatusLabel">
+      {% if snapshot.doctor.availability_status == 'in_opd' %}In OPD (Available Today)
+      {% elif snapshot.doctor.availability_status == 'emergency' %}Emergency Duty (Wait Paused)
+      {% else %}On Leave (Bookings Stopped){% endif %}
+    </div>
+  </div>
+</div>
+
+{% if slip_data %}
+  <div class="opd-card print-slip text-center mb-4">
+    <h4 class="fw-bold mb-1">{{ clinic.name }}</h4>
+    <div class="text-muted small mb-3">{{ doctor.full_name }} · {{ clinic.opd_timings }}</div>
+    <hr />
+    <div class="text-uppercase small fw-bold text-muted">OPD Token Number</div>
+    <div class="display-3 fw-bold tabular-nums text-dark my-2">#{{ slip_data.token.token_number }}</div>
+    <div class="fw-bold fs-5">{{ slip_data.token.patient_name }}</div>
+    <div class="small text-muted mb-2">Date: {{ snapshot.queue_date_display }} · Language: {{ slip_data.token.preferred_language }}</div>
+    <div class="small mb-3">Ahead: {{ slip_data.patients_ahead }} · {{ slip_data.prediction.status_label }}</div>
+    <p class="small text-muted mb-3">{{ slip_data.prediction.disclaimer }}</p>
+    <div class="no-print d-flex justify-content-center gap-2">
+      <button class="btn btn-navy btn-sm" onclick="window.print()">Print / Save PDF</button>
+      <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('patient.portal') }}">Back to Portal</a>
+    </div>
+  </div>
+{% endif %}
+
+<div class="row g-4 no-print">
+  <div class="col-lg-6">
+    <div class="opd-card">
+      <h5 class="fw-bold mb-3">Book Online OPD Token</h5>
+      <form id="bookForm">
+        <div class="mb-3">
+          <label class="form-label fw-semibold">Full Name</label>
+          <input type="text" name="full_name" class="form-control" placeholder="e.g. Priya Deshmukh" {% if snapshot.doctor.availability_status == 'on_leave' %}disabled{% endif %} required />
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-semibold">10-Digit Mobile Number</label>
+          <input type="tel" name="mobile_number" class="form-control" maxlength="10" pattern="[6-9][0-9]{9}" placeholder="e.g. 9823012345" {% if snapshot.doctor.availability_status == 'on_leave' %}disabled{% endif %} required />
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-semibold">Preferred Language</label>
+          <select name="language" class="form-select" {% if snapshot.doctor.availability_status == 'on_leave' %}disabled{% endif %}>
+            <option value="English">English</option>
+            <option value="Marathi">Marathi (मराठी)</option>
+            <option value="Hindi">Hindi (हिन्दी)</option>
+          </select>
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-semibold">Do you have a smartphone?</label>
+          <div class="d-flex gap-4">
+            <label class="form-check-label"><input class="form-check-input me-1" type="radio" name="has_smartphone" value="true" checked /> Yes (WhatsApp / Web)</label>
+            <label class="form-check-label"><input class="form-check-input me-1" type="radio" name="has_smartphone" value="false" /> No (Keypad Phone / SMS)</label>
+          </div>
+        </div>
+        <div id="bookError" class="text-danger small fw-semibold mb-2"></div>
+        <button type="submit" class="btn btn-teal w-100" {% if snapshot.doctor.availability_status == 'on_leave' %}disabled{% endif %}>
+          {{ 'Bookings Closed (Doctor On Leave)' if snapshot.doctor.availability_status == 'on_leave' else 'Book OPD Token' }}
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="opd-card mb-3">
+      <h5 class="fw-bold mb-3">Live Queue & Token Tracker</h5>
+      <div class="row g-2 mb-3 text-center">
+        <div class="col-6">
+          <div class="p-3 bg-light rounded border">
+            <div class="small text-muted">Now Serving</div>
+            <div class="fs-3 fw-bold tabular-nums" id="liveNowServing">{{ '#' ~ snapshot.now_serving_token if snapshot.now_serving_token else '---' }}</div>
+          </div>
+        </div>
+        <div class="col-6">
+          <div class="p-3 bg-light rounded border">
+            <div class="small text-muted">Waiting in Queue</div>
+            <div class="fs-3 fw-bold tabular-nums" id="liveWaitingCount">{{ snapshot.counts.waiting }}</div>
+          </div>
+        </div>
+      </div>
+
+      <form id="trackForm" class="row g-2 align-items-end mb-3">
+        <div class="col-5">
+          <label class="form-label small fw-semibold">Token #</label>
+          <input type="number" id="trackTokenNum" class="form-control" placeholder="101" required />
+        </div>
+        <div class="col-4">
+          <label class="form-label small fw-semibold">Last 4 Digits</label>
+          <input type="tel" id="trackLast4" class="form-control" maxlength="4" placeholder="2345" required />
+        </div>
+        <div class="col-3">
+          <button type="submit" class="btn btn-navy w-100">Track</button>
+        </div>
+      </form>
+      <div id="trackError" class="text-danger small fw-semibold"></div>
+      <div id="trackedCard" class="d-none mt-3 p-3 rounded border bg-light"></div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  let activeTracked = null;
+
+  function renderTracked(data) {
+    activeTracked = { token_number: data.token.token_number, last4: data.token.mobile_last4 };
+    const card = document.getElementById("trackedCard");
+    card.classList.remove("d-none");
+    const slipUrl = `/patient/slip/${data.token.token_number}?last4=${encodeURIComponent(data.token.mobile_last4)}`;
+    const waBtn = data.notification ? `<a class="btn btn-sm btn-success" target="_blank" href="${data.notification.whatsapp_url}">WhatsApp Copy</a>` : "";
+    const cancelBtn = data.token.status === "waiting"
+      ? `<button class="btn btn-sm btn-outline-danger" onclick="cancelTracked(${data.token.token_number}, '${data.token.mobile_last4}')">Cancel Token</button>`
+      : "";
+
+    card.innerHTML = `
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <div class="fs-3 fw-bold tabular-nums text-dark">#${data.token.token_number}</div>
+        <div class="small fw-bold text-uppercase">${data.token.status}</div>
+      </div>
+      <div class="fw-semibold">${data.token.patient_name} · ${data.token.preferred_language}</div>
+      <div class="small text-muted mt-1">Patients Ahead: <strong class="tabular-nums">${data.patients_ahead}</strong> · Estimated Wait: <strong>${data.prediction.status_label}</strong></div>
+      <div class="small text-muted mt-1">${data.prediction.disclaimer}</div>
+      <div class="d-flex flex-wrap gap-2 mt-3">
+        <a class="btn btn-sm btn-outline-dark" href="${slipUrl}">Open Printable Slip</a>
+        ${waBtn}
+        ${cancelBtn}
+      </div>
+    `;
+  }
+
+  document.getElementById("bookForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById("bookError");
+    errEl.textContent = "";
+    const fd = new FormData(e.target);
+    const payload = Object.fromEntries(fd.entries());
+    const res = await fetch("/api/patient/book", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      errEl.textContent = data.error || "Unable to book token.";
+      return;
+    }
+    e.target.reset();
+    renderTracked(data);
+    showAppToast(`Token #${data.token.token_number} booked successfully!`);
+  });
+
+  document.getElementById("trackForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById("trackError");
+    errEl.textContent = "";
+    const num = document.getElementById("trackTokenNum").value.trim();
+    const last4 = document.getElementById("trackLast4").value.trim();
+    const res = await fetch(`/api/patient/track?token_number=${encodeURIComponent(num)}&last4=${encodeURIComponent(last4)}`);
+    const data = await res.json();
+    if (!data.ok) {
+      errEl.textContent = data.error || "Token not found.";
+      return;
+    }
+    renderTracked(data);
+  });
+
+  async function cancelTracked(tokenNumber, last4) {
+    if (!confirm(`Cancel Token #${tokenNumber}?`)) return;
+    const res = await fetch("/api/patient/cancel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token_number: tokenNumber, last4 }),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      showAppToast(data.error || "Unable to cancel token.", true);
+      return;
+    }
+    showAppToast(`Token #${tokenNumber} cancelled.`);
+    const r2 = await fetch(`/api/patient/track?token_number=${tokenNumber}&last4=${last4}`);
+    const d2 = await r2.json();
+    if (d2.ok) renderTracked(d2);
+  }
+
+  subscribeQueueUpdates(async (snapshot) => {
+    document.getElementById("liveNowServing").textContent = snapshot.now_serving_token ? `#${snapshot.now_serving_token}` : "---";
+    document.getElementById("liveWaitingCount").textContent = snapshot.counts.waiting;
+    if (activeTracked) {
+      const r = await fetch(`/api/patient/track?token_number=${activeTracked.token_number}&last4=${activeTracked.last4}`);
+      const d = await r.json();
+      if (d.ok) renderTracked(d);
+    }
+  });
+</script>
+{% endblock %}

@@ -1,0 +1,212 @@
+{% extends "base.html" %}
+{% block title %}Reception Dashboard — OPD SUTRA{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <div>
+    <h3 class="fw-bold mb-0">Reception Desk</h3>
+    <div class="text-muted small">{{ snapshot.clinic.name }} · {{ snapshot.queue_date_display }}</div>
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <a href="{{ url_for('reception.export_csv') }}" class="btn btn-outline-dark btn-sm">Export Today CSV</a>
+    <a href="{{ url_for('admin.history_view') }}" class="btn btn-outline-dark btn-sm">OPD History</a>
+    <button class="btn btn-outline-danger btn-sm" onclick="startNewDay()">Start New OPD Day (#101)</button>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3"><div class="opd-card"><div class="small text-muted">Total Patients</div><div class="fs-3 fw-bold tabular-nums" id="cntTotal">{{ snapshot.counts.total }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="opd-card"><div class="small text-muted">Waiting</div><div class="fs-3 fw-bold tabular-nums" id="cntWaiting">{{ snapshot.counts.waiting }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="opd-card"><div class="small text-muted">Completed</div><div class="fs-3 fw-bold tabular-nums" id="cntCompleted">{{ snapshot.counts.completed }}</div></div></div>
+  <div class="col-6 col-md-3"><div class="opd-card"><div class="small text-muted">Online / Walk-in</div><div class="fs-3 fw-bold tabular-nums" id="cntSplit">{{ snapshot.counts.online }} / {{ snapshot.counts.walkin }}</div></div></div>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-4">
+    <div class="opd-card">
+      <h5 class="fw-bold mb-3">Register Walk-in Patient</h5>
+      <form id="walkinForm">
+        <div class="mb-3">
+          <label class="form-label fw-semibold">Full Name</label>
+          <input type="text" name="full_name" class="form-control" placeholder="e.g. Suresh Pawar" required />
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-semibold">10-Digit Mobile</label>
+          <input type="tel" name="mobile_number" class="form-control" maxlength="10" pattern="[6-9][0-9]{9}" placeholder="9823012345" required />
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-semibold">Preferred Language</label>
+          <select name="language" class="form-select">
+            <option value="Marathi">Marathi (मराठी)</option>
+            <option value="Hindi">Hindi (हिन्दी)</option>
+            <option value="English">English</option>
+          </select>
+        </div>
+        <div class="mb-3">
+          <label class="form-label fw-semibold">Has Smartphone?</label>
+          <div class="d-flex gap-3">
+            <label><input type="radio" name="has_smartphone" value="false" checked /> No (Keypad)</label>
+            <label><input type="radio" name="has_smartphone" value="true" /> Yes</label>
+          </div>
+        </div>
+        <div id="walkinErr" class="text-danger small fw-semibold mb-2"></div>
+        <button type="submit" class="btn btn-teal w-100">Issue Walk-in Token</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="col-lg-8">
+    <div class="opd-card">
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+        <div class="btn-group btn-group-sm" role="group">
+          <button class="btn btn-navy" data-status="all" onclick="setFilter('status','all',this)">All</button>
+          <button class="btn btn-outline-secondary" data-status="waiting" onclick="setFilter('status','waiting',this)">Waiting</button>
+          <button class="btn btn-outline-secondary" data-status="serving" onclick="setFilter('status','serving',this)">Serving</button>
+          <button class="btn btn-outline-secondary" data-status="completed" onclick="setFilter('status','completed',this)">Completed</button>
+          <button class="btn btn-outline-secondary" data-status="cancelled" onclick="setFilter('status','cancelled',this)">Cancelled</button>
+        </div>
+        <div class="btn-group btn-group-sm" role="group">
+          <button class="btn btn-dark" onclick="setFilter('source','all',this)">All Sources</button>
+          <button class="btn btn-outline-secondary" onclick="setFilter('source','online',this)">Online</button>
+          <button class="btn btn-outline-secondary" onclick="setFilter('source','walk-in',this)">Walk-in</button>
+        </div>
+      </div>
+
+      <input type="search" id="searchInput" class="form-control mb-3" placeholder="Search by patient name, mobile number, or token #..." oninput="loadReceptionQueue()" />
+
+      <div class="table-responsive">
+        <table class="table align-middle mb-0">
+          <thead>
+            <tr>
+              <th>Token</th>
+              <th>Patient</th>
+              <th>Source / Lang</th>
+              <th>Status</th>
+              <th class="text-end">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="receptionTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  let statusFilter = "all";
+  let sourceFilter = "all";
+
+  function setFilter(kind, value, btn) {
+    if (kind === "status") statusFilter = value;
+    else sourceFilter = value;
+    btn.parentElement.querySelectorAll("button").forEach((b) => {
+      b.className = "btn btn-outline-secondary";
+    });
+    btn.className = kind === "status" ? "btn btn-navy" : "btn btn-dark";
+    loadReceptionQueue();
+  }
+
+  async function loadReceptionQueue() {
+    const q = document.getElementById("searchInput").value.trim();
+    const res = await fetch(`/api/reception/queue?status=${encodeURIComponent(statusFilter)}&source=${encodeURIComponent(sourceFilter)}&q=${encodeURIComponent(q)}`);
+    const data = await res.json();
+    if (!data.ok) return;
+
+    document.getElementById("cntTotal").textContent = data.counts.total;
+    document.getElementById("cntWaiting").textContent = data.counts.waiting;
+    document.getElementById("cntCompleted").textContent = data.counts.completed;
+    document.getElementById("cntSplit").textContent = `${data.counts.online} / ${data.counts.walkin}`;
+
+    const tbody = document.getElementById("receptionTableBody");
+    const rows = data.filtered_tokens || [];
+    if (!rows.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="text-center text-muted py-4">No matching patient tokens found.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = rows.map((t) => `
+      <tr>
+        <td class="fw-bold tabular-nums">#${t.token_number}</td>
+        <td>
+          <div class="fw-semibold">${t.patient_name}</div>
+          <div class="small text-muted tabular-nums">${t.mobile_number}</div>
+        </td>
+        <td class="small">${t.source} · ${t.preferred_language}</td>
+        <td class="small fw-semibold text-uppercase">${t.status}</td>
+        <td class="text-end">
+          <div class="btn-group btn-group-sm">
+            ${["waiting","skipped"].includes(t.status) ? `<button class="btn btn-teal" onclick="callToken(${t.id})">Call</button>` : ""}
+            ${["waiting","serving"].includes(t.status) ? `<button class="btn btn-outline-warning" onclick="setStatus(${t.id},'skipped')">Skip</button>` : ""}
+            ${["waiting","serving","skipped"].includes(t.status) ? `<button class="btn btn-outline-danger" onclick="setStatus(${t.id},'cancelled')">Cancel</button>` : ""}
+            <button class="btn btn-outline-success" onclick="openWhatsApp(${t.id})">WhatsApp</button>
+          </div>
+        </td>
+      </tr>
+    `).join("");
+  }
+
+  document.getElementById("walkinForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = document.getElementById("walkinErr");
+    err.textContent = "";
+    const payload = Object.fromEntries(new FormData(e.target).entries());
+    const res = await fetch("/api/reception/walkin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      err.textContent = data.error || "Failed to add walk-in.";
+      return;
+    }
+    e.target.reset();
+    showAppToast(`Walk-in Token #${data.token.token_number} issued.`);
+    loadReceptionQueue();
+  });
+
+  async function callToken(id) {
+    const res = await fetch(`/api/reception/token/${id}/call`, { method: "POST" });
+    const data = await res.json();
+    if (data.ok) loadReceptionQueue();
+    else showAppToast(data.error, true);
+  }
+
+  async function setStatus(id, status) {
+    const res = await fetch(`/api/reception/token/${id}/status`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    });
+    const data = await res.json();
+    if (data.ok) loadReceptionQueue();
+    else showAppToast(data.error, true);
+  }
+
+  async function openWhatsApp(id) {
+    const res = await fetch(`/api/reception/notification/${id}?log=1`);
+    const data = await res.json();
+    if (data.ok && data.whatsapp_url) {
+      window.open(data.whatsapp_url, "_blank", "noopener");
+    }
+  }
+
+  async function startNewDay() {
+    if (!confirm("Archive today's records to OPD History and reset tokens to #101?")) return;
+    const res = await fetch("/api/reception/new-day", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ archive: true }),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      showAppToast("New OPD day started (#101).");
+      loadReceptionQueue();
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", loadReceptionQueue);
+  subscribeQueueUpdates(() => loadReceptionQueue());
+</script>
+{% endblock %}

@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}Clinic TV Display — {{ snapshot.clinic.name }}{% endblock %}
+{% block navbar %}{% endblock %}
+{% block container_class %}p-0{% endblock %}
+
+{% block content %}
+<div class="tv-screen d-flex flex-column justify-content-between">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
+    <div>
+      <h2 class="fw-bold mb-0">{{ snapshot.clinic.name }}</h2>
+      <div class="text-white-50">{{ snapshot.doctor.full_name }} · {{ snapshot.doctor.specialty }}</div>
+    </div>
+    <div class="d-flex align-items-center gap-3 flex-wrap">
+      <div class="fs-5 fw-bold tabular-nums" data-ist-clock>--:-- IST</div>
+      <div class="px-3 py-2 rounded border border-light border-opacity-25 fw-semibold" id="tvDocStatus">
+        Doctor: {{ snapshot.doctor.availability_status.replace('_', ' ').title() }}
+      </div>
+      <button class="btn btn-sm btn-outline-light no-print" id="soundBtn" onclick="toggleSound()">Enable Sound</button>
+      <button class="btn btn-sm btn-outline-light no-print" onclick="toggleFullscreen()">Fullscreen</button>
+    </div>
+  </div>
+
+  <div class="my-4 text-center tv-serving-box">
+    <div class="text-uppercase fw-bold text-info" style="letter-spacing: 2px;">Now Serving</div>
+    <div class="tv-serving-token tabular-nums mt-2" id="tvNowServing">
+      {{ '#' ~ snapshot.now_serving_token if snapshot.now_serving_token else '---' }}
+    </div>
+  </div>
+
+  <div>
+    <div class="text-center text-uppercase small fw-bold text-white-50 mb-3" style="letter-spacing: 1.5px;">Next Three Tokens</div>
+    <div class="row g-3 text-center" id="tvNextThree">
+      {% for idx in range(3) %}
+      <div class="col-md-4">
+        <div class="tv-next-box">
+          <div class="small text-white-50 text-uppercase">Next {{ idx + 1 }}</div>
+          <div class="display-5 fw-bold tabular-nums text-warning mt-1">
+            {{ '#' ~ snapshot.next_three[idx].token_number if idx < snapshot.next_three|length else '---' }}
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="mt-4 pt-3 border-top border-light border-opacity-25 d-flex justify-content-between flex-wrap gap-2 small text-white-50">
+    <div id="tvAnnouncement">{{ snapshot.settings.tv_announcement }}</div>
+    <div>OPD SUTRA · Know Your Turn, Save Your Time</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  let soundOn = false;
+  let audioCtx = null;
+  let lastAnnounced = {{ snapshot.now_serving_token | tojson }};
+
+  function toggleSound() {
+    if (!soundOn) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      soundOn = true;
+      document.getElementById("soundBtn").textContent = "Sound: ON";
+    } else {
+      soundOn = false;
+      document.getElementById("soundBtn").textContent = "Enable Sound";
+    }
+  }
+
+  function playChimeAndVoice(tokenNum) {
+    if (!soundOn || !tokenNum) return;
+    try {
+      if (audioCtx) {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.frequency.setValueAtTime(660, audioCtx.currentTime);
+        osc.frequency.setValueAtTime(880, audioCtx.currentTime + 0.16);
+        gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.55);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.55);
+      }
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(`Token number ${tokenNum}, please proceed to Doctor cabin.`);
+        utter.lang = "en-IN";
+        setTimeout(() => window.speechSynthesis.speak(utter), 400);
+      }
+    } catch (e) {}
+  }
+
+  function toggleFullscreen() {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+    else document.exitFullscreen().catch(() => {});
+  }
+
+  subscribeQueueUpdates((snapshot) => {
+    const nowTok = snapshot.now_serving_token;
+    document.getElementById("tvNowServing").textContent = nowTok ? `#${nowTok}` : "---";
+    if (nowTok && nowTok !== lastAnnounced) {
+      playChimeAndVoice(nowTok);
+      lastAnnounced = nowTok;
+    }
+    const statusMap = { in_opd: "In OPD", emergency: "Emergency Duty", on_leave: "On Leave" };
+    document.getElementById("tvDocStatus").textContent = `Doctor: ${statusMap[snapshot.doctor.availability_status] || "In OPD"}`;
+    document.getElementById("tvAnnouncement").textContent = snapshot.settings.tv_announcement;
+
+    const next = snapshot.next_three || [];
+    document.getElementById("tvNextThree").innerHTML = [0, 1, 2].map((i) => `
+      <div class="col-md-4">
+        <div class="tv-next-box">
+          <div class="small text-white-50 text-uppercase">Next ${i + 1}</div>
+          <div class="display-5 fw-bold tabular-nums text-warning mt-1">${next[i] ? "#" + next[i].token_number : "---"}</div>
+        </div>
+      </div>
+    `).join("");
+  });
+</script>
+{% endblock %}

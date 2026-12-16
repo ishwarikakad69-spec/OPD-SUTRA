@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}OPD History & Analytics — OPD SUTRA{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <div>
+    <h3 class="fw-bold mb-0">Archived OPD History</h3>
+    <div class="text-muted small">{{ clinic.name }} · Historical patient volume and average consultation times.</div>
+  </div>
+  <a href="{{ url_for('admin.export_history_csv') }}" class="btn btn-outline-dark btn-sm">Export History CSV</a>
+</div>
+
+<div class="opd-card mb-4">
+  <canvas id="historyChart" height="110"></canvas>
+</div>
+
+<div class="opd-card">
+  <div class="table-responsive">
+    <table class="table align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Total</th>
+          <th>Completed</th>
+          <th>Skipped</th>
+          <th>Cancelled</th>
+          <th>Online</th>
+          <th>Walk-in</th>
+          <th>Avg Consult</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% if history %}
+          {% for row in history %}
+          <tr>
+            <td class="fw-semibold tabular-nums">{{ row.queue_date }}</td>
+            <td class="tabular-nums">{{ row.total_tokens }}</td>
+            <td class="tabular-nums">{{ row.completed_count }}</td>
+            <td class="tabular-nums">{{ row.skipped_count }}</td>
+            <td class="tabular-nums">{{ row.cancelled_count }}</td>
+            <td class="tabular-nums">{{ row.online_count }}</td>
+            <td class="tabular-nums">{{ row.walkin_count }}</td>
+            <td class="tabular-nums">{{ row.avg_consult_minutes }} min</td>
+          </tr>
+          {% endfor %}
+        {% else %}
+          <tr><td colspan="8" class="text-center text-muted py-4">No archived OPD days yet. Click "Start New OPD Day" in Reception to archive a day.</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script>
+  const hist = {{ history | tojson }};
+  if (typeof Chart !== "undefined") {
+    new Chart(document.getElementById("historyChart"), {
+      type: "line",
+      data: {
+        labels: hist.slice().reverse().map((h) => h.queue_date),
+        datasets: [
+          { label: "Total Patients", data: hist.slice().reverse().map((h) => h.total_tokens), borderColor: "#0f2942", tension: 0.25 },
+          { label: "Avg Consult (min)", data: hist.slice().reverse().map((h) => h.avg_consult_minutes), borderColor: "#0d9488", tension: 0.25 },
+        ],
+      },
+      options: { responsive: true },
+    });
+  }
+</script>
+{% endblock %}

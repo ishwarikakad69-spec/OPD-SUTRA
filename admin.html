@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+{% block title %}Clinic Admin Panel — OPD SUTRA{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+  <div>
+    <h3 class="fw-bold mb-0">Clinic Administrator Panel</h3>
+    <div class="text-muted small">Manage clinic details, capacity, staff accounts, QR codes, and reports.</div>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="{{ url_for('admin.history_view') }}" class="btn btn-outline-dark btn-sm">View OPD History</a>
+    <a href="{{ url_for('admin.export_history_csv') }}" class="btn btn-outline-dark btn-sm">Export History CSV</a>
+  </div>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-6">
+    <div class="opd-card mb-4">
+      <h5 class="fw-bold mb-3">Clinic & OPD Settings</h5>
+      <form id="settingsForm">
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Clinic Name</label>
+          <input type="text" name="clinic_name" class="form-control" value="{{ clinic.name }}" required />
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Doctor Name</label>
+            <input type="text" name="doctor_name" class="form-control" value="{{ doctor.full_name }}" required />
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Specialty</label>
+            <input type="text" name="doctor_specialty" class="form-control" value="{{ doctor.specialty }}" required />
+          </div>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">OPD Timings</label>
+          <input type="text" name="opd_timings" class="form-control" value="{{ clinic.opd_timings }}" required />
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Daily Capacity</label>
+            <input type="number" name="daily_capacity" class="form-control" min="10" max="1000" value="{{ settings.daily_capacity }}" required />
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Default Avg Consult (Mins)</label>
+            <input type="number" step="0.5" name="default_avg_consult_minutes" class="form-control" min="2" max="60" value="{{ settings.default_avg_consult_minutes }}" required />
+          </div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">TV Display Announcement</label>
+          <input type="text" name="tv_announcement" class="form-control" value="{{ settings.tv_announcement }}" />
+        </div>
+        <button type="submit" class="btn btn-teal w-100">Save Clinic Settings</button>
+      </form>
+    </div>
+
+    <div class="opd-card">
+      <h5 class="fw-bold mb-3">Staff Accounts</h5>
+      <form id="createUserForm" class="row g-2 mb-3">
+        <div class="col-md-6">
+          <input type="text" name="full_name" class="form-control form-control-sm" placeholder="Full Name" required />
+        </div>
+        <div class="col-md-6">
+          <input type="text" name="username" class="form-control form-control-sm" placeholder="Username" minlength="3" required />
+        </div>
+        <div class="col-md-5">
+          <select name="role" class="form-select form-select-sm">
+            <option value="reception">Receptionist</option>
+            <option value="doctor">Doctor</option>
+            <option value="admin">Administrator</option>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <input type="password" name="password" class="form-control form-control-sm" placeholder="Password (6+)" minlength="6" required />
+        </div>
+        <div class="col-md-3">
+          <button type="submit" class="btn btn-navy btn-sm w-100">Add Staff</button>
+        </div>
+      </form>
+      <div id="userErr" class="text-danger small mb-2"></div>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Status</th></tr></thead>
+          <tbody>
+            {% for u in users %}
+            <tr>
+              <td>{{ u.full_name }}</td>
+              <td class="tabular-nums">{{ u.username }}</td>
+              <td class="text-uppercase small">{{ u.role }}</td>
+              <td>{{ 'Active' if u.is_active_user else 'Inactive' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="opd-card text-center mb-4">
+      <h5 class="fw-bold mb-2">Patient Booking & TV Display QR Codes</h5>
+      <div class="row g-3 mt-1">
+        <div class="col-md-6">
+          <div class="p-3 border rounded bg-light">
+            <div class="fw-semibold mb-2">Patient Portal QR</div>
+            <div class="bg-white p-2 d-inline-block border rounded">{{ patient_qr_svg | safe }}</div>
+            <input type="text" class="form-control form-control-sm mt-2" readonly value="{{ patient_url }}" onclick="this.select()" />
+          </div>
+        </div>
+        <div class="col-md-6">
+          <div class="p-3 border rounded bg-light">
+            <div class="fw-semibold mb-2">Clinic TV Display QR</div>
+            <div class="bg-white p-2 d-inline-block border rounded">{{ display_qr_svg | safe }}</div>
+            <input type="text" class="form-control form-control-sm mt-2" readonly value="{{ display_url }}" onclick="this.select()" />
+          </div>
+        </div>
+      </div>
+      <button class="btn btn-outline-dark btn-sm mt-3 no-print" onclick="window.print()">Print QR Posters</button>
+    </div>
+
+    <div class="opd-card">
+      <h5 class="fw-bold mb-3">Recent OPD Volume Trend</h5>
+      <canvas id="adminTrendChart" height="170"></canvas>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script>
+  document.getElementById("settingsForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = Object.fromEntries(new FormData(e.target).entries());
+    const res = await fetch("/api/admin/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if ((await res.json()).ok) showAppToast("Clinic settings updated.");
+  });
+
+  document.getElementById("createUserForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const err = document.getElementById("userErr");
+    err.textContent = "";
+    const payload = Object.fromEntries(new FormData(e.target).entries());
+    const res = await fetch("/api/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      err.textContent = data.error || "Could not create user.";
+      return;
+    }
+    location.reload();
+  });
+
+  const hist = {{ history | tojson }};
+  const labels = hist.slice().reverse().map((h) => h.queue_date);
+  const totals = hist.slice().reverse().map((h) => h.total_tokens);
+  const completed = hist.slice().reverse().map((h) => h.completed_count);
+
+  if (typeof Chart !== "undefined") {
+    new Chart(document.getElementById("adminTrendChart"), {
+      type: "bar",
+      data: {
+        labels: labels.length ? labels : ["No Archived Days"],
+        datasets: [
+          { label: "Total Tokens", data: totals.length ? totals : [0], backgroundColor: "#0f2942" },
+          { label: "Completed", data: completed.length ? completed : [0], backgroundColor: "#0d9488" },
+        ],
+      },
+      options: { responsive: true, plugins: { legend: { position: "bottom" } } },
+    });
+  }
+</script>
+{% endblock %}
